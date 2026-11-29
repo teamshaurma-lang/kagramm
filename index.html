@@ -6,6 +6,174 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>KaGramm</title>
     <style>
+    /* === Баннер входящего звонка ("жидкое стекло") === */
+.incoming-call-banner {
+  --call-glass-bg: var(--glass-bg, rgba(28, 30, 38, 0.72));
+  --call-glass-border: var(--glass-border, rgba(255, 255, 255, 0.16));
+  --call-spring: var(--ease-spring, cubic-bezier(0.22, 1.28, 0.36, 1));
+  --call-accent: var(--accent, #2ea6ff);
+
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  width: min(440px, calc(100vw - 24px));
+  z-index: 9500;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 26px;
+
+  background: var(--call-glass-bg);
+  border: 1px solid var(--call-glass-border);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  transform: translate(-50%, calc(-100% - 32px)) scale(0.96);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.46s var(--call-spring),
+    opacity 0.28s ease;
+}
+
+.incoming-call-banner.is-visible {
+  transform: translate(-50%, 0) scale(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.call-caller-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.call-avatar-wrap {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+}
+
+.call-avatar-wrap::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid rgba(52, 199, 89, 0.55);
+  animation: callPulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes callPulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+
+.call-avatar-img,
+.call-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, var(--call-accent), #7c5cff);
+}
+
+.call-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.call-caller-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary, #ffffff);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.call-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.72));
+  margin-top: 2px;
+}
+
+.call-type-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.call-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.call-btn {
+  width: 42px;
+  height: 42px;
+  border: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #fff;
+  transition: transform 0.2s var(--call-spring), filter 0.18s ease, box-shadow 0.2s ease;
+}
+
+.call-btn:active {
+  transform: scale(0.9);
+}
+
+.call-btn:hover {
+  filter: brightness(1.08);
+}
+
+.call-btn--decline {
+  background: linear-gradient(180deg, #ff5b52, #e0342b);
+  box-shadow: 0 6px 16px rgba(224, 52, 43, 0.38);
+}
+
+.call-btn--accept {
+  background: linear-gradient(180deg, #42d668, #28b44c);
+  box-shadow: 0 6px 16px rgba(40, 180, 76, 0.38);
+}
+
+.call-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
         :root {
             --bg-main: #060709;
             --bg-secondary: #101318;
@@ -145,7 +313,7 @@
             -webkit-tap-highlight-color: transparent;
         }
 
-        html, body {
+        html, {
             width: 100%;
             height: 100%;
             overflow: hidden;
@@ -154,6 +322,40 @@
         }
 
         body {
+          <div id="incomingCallBanner" class="incoming-call-banner" role="dialog" aria-live="assertive" aria-label="Входящий звонок">
+  <div class="call-caller-info">
+    <div class="call-avatar-wrap">
+      <img id="callAvatarImg" class="call-avatar-img" alt="" hidden />
+      <div id="callAvatarFallback" class="call-avatar-fallback">?</div>
+    </div>
+    <div class="call-meta">
+      <div id="callCallerName" class="call-caller-name">Имя звонящего</div>
+      <div class="call-subtitle">
+        <span id="callTypeText" class="call-type-badge">Входящий аудиозвонок</span>
+        <span aria-hidden="true">·</span>
+        <span id="callTimerText">00:00</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="call-actions">
+    <button id="declineCallBtn" type="button" class="call-btn call-btn--decline" title="Сбросить" aria-label="Сбросить звонок">
+      <!-- Иконка завершения вызова -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 14c-2.6 0-5.1.8-7.1 2.2-.5.3-.8.9-.8 1.5v2.1c0 .6.4 1.1 1 1.2l3.4.7c.5.1 1-.1 1.3-.6l1.1-1.8c.6.1 1.1.1 1.7.1s1.1 0 1.7-.1l1.1 1.8c.3.4.8.7 1.3.6l3.4-.7c.6-.1 1-.6 1-1.2v-2.1c0-.6-.3-1.2-.8-1.5C17.1 14.8 14.6 14 12 14z"/>
+      </svg>
+    </button>
+
+    <button id="acceptCallBtn" type="button" class="call-btn call-btn--accept" title="Принять" aria-label="Принять звонок">
+      <!-- Иконка трубки -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 011 1V20a1 1 0 01-1 1C10.61 21 3 13.39 3 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.45.57 3.58a1 1 0 01-.24 1.01l-2.2 2.2z"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+          
             display: flex;
             transition: background-color 0.28s var(--ease-smooth), color 0.28s var(--ease-smooth);
         }
@@ -7367,6 +7569,221 @@
 @media(max-width:420px){.info-panel{padding-left:9px!important;padding-right:9px!important}.info-body{padding:16px!important}.peer-profile-actions{gap:7px}.peer-action-pill{min-height:78px;border-radius:23px!important;font-size:12px}.peer-action-icon{font-size:23px}}
 </style>
 <script>
+<script>
+(() => {
+  const banner = document.getElementById("incomingCallBanner");
+  const avatarImg = document.getElementById("callAvatarImg");
+  const avatarFallback = document.getElementById("callAvatarFallback");
+  const nameEl = document.getElementById("callCallerName");
+  const typeEl = document.getElementById("callTypeText");
+  const timerEl = document.getElementById("callTimerText");
+  const acceptBtn = document.getElementById("acceptCallBtn");
+  const declineBtn = document.getElementById("declineCallBtn");
+
+  const ringChannel = ("BroadcastChannel" in window)
+    ? new BroadcastChannel("ramgak_call_channel")
+    : null;
+
+  let activeCall = null;
+  let hideTimeout = null;
+  let ringInterval = null;
+  let elapsedInterval = null;
+  let elapsedSeconds = 0;
+  let audioCtx = null;
+
+  function getInitials(name = "") {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return "?";
+    return parts.slice(0, 2).map(p => p[0].toUpperCase()).join("");
+  }
+
+  function playRingTone() {
+    stopRingTone();
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx = audioCtx || new Ctx();
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+
+      const ringOnce = () => {
+        if (!activeCall || !audioCtx) return;
+        const now = audioCtx.currentTime;
+        const notes = [587.33, 783.99]; // D5 -> G5
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.05, now + idx * 0.16 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.16 + 0.28);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.16);
+          osc.stop(now + idx * 0.16 + 0.3);
+        });
+      };
+
+      ringOnce();
+      ringInterval = setInterval(ringOnce, 1800);
+    } catch (_) {
+      // Игнорируем блокировку автовоспроизведения до первого клика пользователя
+    }
+  }
+
+  function stopRingTone() {
+    if (ringInterval) {
+      clearInterval(ringInterval);
+      ringInterval = null;
+    }
+  }
+
+  function clearTimers() {
+    stopRingTone();
+    if (hideTimeout) {
+      clearTimeout(hideTimeout);
+      hideTimeout = null;
+    }
+    if (elapsedInterval) {
+      clearInterval(elapsedInterval);
+      elapsedInterval = null;
+    }
+    elapsedSeconds = 0;
+    timerEl.textContent = "00:00";
+  }
+
+  function formatElapsed(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  /**
+   * Показать выпадающий баннер входящего звонка
+   * @param {Object} callData
+   * @param {string} [callData.callId]
+   * @param {string} callData.callerName
+   * @param {string} [callData.callerAvatar]
+   * @param {"audio"|"video"} [callData.type="audio"]
+   * @param {number} [callData.timeoutMs=40000]
+   * @param {Function} [callData.onAccept]
+   * @param {Function} [callData.onDecline]
+   */
+  function showIncomingCall(callData) {
+    clearTimers();
+    activeCall = {
+      callId: callData.callId || `call_${Date.now()}`,
+      callerName: callData.callerName || "Неизвестный контакт",
+      callerAvatar: callData.callerAvatar || "",
+      type: callData.type === "video" ? "video" : "audio",
+      onAccept: callData.onAccept || null,
+      onDecline: callData.onDecline || null
+    };
+
+    nameEl.textContent = activeCall.callerName;
+    typeEl.textContent = activeCall.type === "video"
+      ? "Входящий видеозвонок"
+      : "Входящий аудиозвонок";
+
+    if (activeCall.callerAvatar) {
+      avatarImg.src = activeCall.callerAvatar;
+      avatarImg.alt = activeCall.callerName;
+      avatarImg.hidden = false;
+      avatarFallback.hidden = true;
+    } else {
+      avatarImg.hidden = true;
+      avatarFallback.hidden = false;
+      avatarFallback.textContent = getInitials(activeCall.callerName);
+    }
+
+    banner.classList.add("is-visible");
+    playRingTone();
+
+    elapsedInterval = setInterval(() => {
+      elapsedSeconds += 1;
+      timerEl.textContent = formatElapsed(elapsedSeconds);
+    }, 1000);
+
+    const timeoutMs = callData.timeoutMs ?? 40000;
+    hideTimeout = setTimeout(() => {
+      dismissIncomingCall("timeout");
+    }, timeoutMs);
+  }
+
+  function dismissIncomingCall(reason = "dismissed") {
+    const current = activeCall;
+    activeCall = null;
+    clearTimers();
+    banner.classList.remove("is-visible");
+
+    if (current && reason === "declined" && typeof current.onDecline === "function") {
+      current.onDecline(current);
+    }
+    document.dispatchEvent(new CustomEvent("incoming-call:closed", {
+      detail: { reason, call: current }
+    }));
+  }
+
+  acceptBtn.addEventListener("click", () => {
+    if (!activeCall) return;
+    const current = activeCall;
+    activeCall = null;
+    clearTimers();
+    banner.classList.remove("is-visible");
+
+    if (ringChannel) {
+      ringChannel.postMessage({ type: "CALL_ACCEPTED", callId: current.callId });
+    }
+    if (typeof current.onAccept === "function") {
+      current.onAccept(current);
+    }
+    document.dispatchEvent(new CustomEvent("incoming-call:accepted", {
+      detail: { call: current }
+    }));
+  });
+
+  declineBtn.addEventListener("click", () => {
+    if (!activeCall) return;
+    const current = activeCall;
+    if (ringChannel) {
+      ringChannel.postMessage({ type: "CALL_DECLINED", callId: current.callId });
+    }
+    dismissIncomingCall("declined");
+  });
+
+  // Синхронизация между вкладками одного браузера (для удобного теста)
+  if (ringChannel) {
+    ringChannel.addEventListener("message", (event) => {
+      const msg = event.data || {};
+      if (msg.type === "INCOMING_CALL" && msg.payload) {
+        showIncomingCall(msg.payload);
+      } else if (
+        (msg.type === "CALL_ACCEPTED" || msg.type === "CALL_DECLINED" || msg.type === "CALL_CANCELLED") &&
+        activeCall &&
+        msg.callId === activeCall.callId
+      ) {
+        dismissIncomingCall(msg.type.toLowerCase());
+      }
+    });
+  }
+
+  // Публичный API для твоего мессенджера и консоли
+  window.CallBanner = {
+    show: showIncomingCall,
+    hide: () => dismissIncomingCall("cancelled"),
+    simulateInOtherTabs(payload) {
+      if (ringChannel) {
+        ringChannel.postMessage({ type: "INCOMING_CALL", payload });
+      }
+      showIncomingCall(payload);
+    }
+  };
+})();
+
 (function(){
  const panel=document.getElementById('infoPanel');
  document.addEventListener('click',e=>{
