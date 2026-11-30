@@ -5758,14 +5758,19 @@
 
             let contentHtml = '';
             let isStickerBubble = false;
+            let isCircle = false;
+            let isMedia = false;
             if (msg.type === 'text') {
                 contentHtml = `<span>${escapeHtml(msg.text)}</span>`;
             } else if (msg.type === 'image') {
-                contentHtml = `<img class="msg-image" src="${msg.imageUrl}" alt="photo">${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}`;
+                if (!msg.text) isMedia = true;
+                contentHtml = `<img class="msg-image" data-kamedia="image" src="${msg.imageUrl}" alt="photo" onerror="window.kaImgFallback&&window.kaImgFallback(this)">${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}`;
             } else if (msg.type === 'video' || msg.type === 'videoNote') {
-                contentHtml = `<video class="msg-image" src="${msg.mediaUrl}" controls playsinline ${msg.type === 'videoNote' ? 'style="width:190px;height:190px;object-fit:cover;border-radius:50%;"' : ''}></video>`;
+                const isNote = msg.type === 'videoNote';
+                if (isNote) isCircle = true; else isMedia = true;
+                contentHtml = `<div class="${isNote ? 'ka-circle' : 'ka-vthumb'}" data-kamedia="${isNote ? 'circle' : 'video'}" data-src="${msg.mediaUrl || ''}"><video muted playsinline preload="metadata"></video><span class="ka-playbadge"></span></div>`;
             } else if (msg.type === 'voice') {
-                const bars = Array.from({ length: 18 }, (_, i) => `<div class="wave-bar" style="height:${25 + ((i * 19) % 70)}%"></div>`).join('');
+                const bars = Array.from({ length: 26 }, (_, i) => `<div class="wave-bar" style="height:${Math.round(22 + Math.abs(Math.sin(i * 1.3) * Math.cos(i * 0.55)) * 70)}%"></div>`).join('');
                 contentHtml = `<div class="voice-msg"><button type="button" class="voice-play-btn" onclick="toggleVoicePlay(this, '${msg.id}')">${CUSTOM_ICONS.play}</button><div class="voice-wave">${bars}</div><span style="font-size:12px; opacity:0.8">${msg.duration}</span></div>`;
             } else if (msg.type === 'sticker') {
                 isStickerBubble = true;
@@ -5778,7 +5783,7 @@
             const checkMark = msg.sender === 'out' ? CUSTOM_ICONS.check : '';
 
             wrapper.innerHTML = `
-                <div class="message-bubble ${isStickerBubble ? 'sticker-bubble' : ''}">${replyHtml}${contentHtml}<span class="msg-meta">${editedLabel}${msg.time} ${checkMark}</span></div>
+                <div class="message-bubble ${isStickerBubble ? 'sticker-bubble' : ''}${isCircle ? ' circle-bubble' : ''}${isMedia ? ' media-bubble' : ''}">${replyHtml}${contentHtml}<span class="msg-meta">${editedLabel}${msg.time} ${checkMark}</span></div>
                 ${renderReactions(msg)}
             `;
 
@@ -6023,7 +6028,7 @@
             const audio = new Audio(msg.audioData);
             currentAudio = audio;
             audio.addEventListener('timeupdate', () => {
-                const progress = audio.duration ? audio.currentTime / audio.duration : 0;
+                const _mm = /^(\d+):(\d+)$/.exec(msg.duration || ''); const _total = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (_mm ? (+_mm[1]) * 60 + (+_mm[2]) : 0); const progress = _total ? Math.min(1, audio.currentTime / _total) : 0;
                 waveBars.forEach((bar, i) => bar.classList.toggle('active', i / waveBars.length <= progress));
             });
             const reset = () => {
@@ -7900,6 +7905,8 @@
  }
  const sb=window.supabase.createClient(SB_URL,SB_KEY);
  let me=null,profile=null,channel=null;
+ const hidden=new Set((()=>{try{return JSON.parse(localStorage.getItem('kagramm_hidden_v1'))||[]}catch(_){return[]}})());
+ function hide(id){hidden.add(id);try{localStorage.setItem('kagramm_hidden_v1',JSON.stringify([...hidden].slice(-3000)));}catch(_){}}
  const fakeMail=tag=>tag.replace('@','')+'@kagramm.app';
  const normTag=t=>{t=(t||'').trim().toLowerCase().replace(/^@+/,'');return /^[a-z0-9_]{3,32}$/.test(t)?'@'+t:null};
  const okMail=m=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m);
@@ -7938,7 +7945,7 @@
   let chat=state.chats.find(c=>c.convId===cid);
   if(!chat){chat=mkChat(cid,other.profiles);state.chats.unshift(chat);}
   const {data:rows}=await sb.from('messages').select('*').eq('conversation_id',cid).order('created_at',{ascending:true}).limit(1000);
-  chat.messages=(rows||[]).map(toLocal);
+  chat.messages=(rows||[]).filter(r=>!hidden.has(r.id)).map(toLocal);
   return chat;
  }
  async function bootstrap(){
@@ -7955,7 +7962,7 @@
   }
   if(ids.length){
    const {data:rows}=await sb.from('messages').select('*').in('conversation_id',ids).order('created_at',{ascending:true}).limit(3000);
-   (rows||[]).forEach(r=>{const c=state.chats.find(x=>x.convId===r.conversation_id);if(c)c.messages.push(toLocal(r));});
+   (rows||[]).forEach(r=>{if(hidden.has(r.id))return;const c=state.chats.find(x=>x.convId===r.conversation_id);if(c)c.messages.push(toLocal(r));});
   }
   try{renderChatList(searchVal());renderContactsList(searchVal());if(state.activeChatId)renderMessages();}catch(_){}
   subscribe();
@@ -7963,12 +7970,16 @@
  function subscribe(){
   if(channel)sb.removeChannel(channel);
   channel=sb.channel('kg-messages').on('postgres_changes',{event:'INSERT',schema:'public',table:'messages'},async p=>{
-   const row=p.new;if(!row||row.sender_id===me.id)return;
+   const row=p.new;if(!row||row.sender_id===me.id||hidden.has(row.id))return;
    let chat=state.chats.find(c=>c.convId===row.conversation_id);
    if(!chat){chat=await loadConv(row.conversation_id);if(!chat)return;}
    else if(!chat.messages.some(m=>m.rid===row.id))chat.messages.push(toLocal(row));
    if(state.activeChatId!==chat.id)chat.unread=(chat.unread||0)+1;
    try{if(state.activeChatId===chat.id)renderMessages();renderChatList(searchVal());}catch(_){}
+  }).on('postgres_changes',{event:'DELETE',schema:'public',table:'messages'},p=>{
+   const id=p.old&&p.old.id;if(!id)return;
+   let hit=false;state.chats.forEach(c=>{const n=c.messages.length;c.messages=c.messages.filter(m=>m.rid!==id);if(c.messages.length!==n)hit=true;});
+   if(hit)try{renderMessages();renderChatList(searchVal());}catch(_){}
   }).subscribe();
  }
 
@@ -7990,7 +8001,7 @@
   const {data,error}=await sb.from('messages').insert({conversation_id:chat.convId,kind,body,media_path:path,duration_sec:m.type==='voice'?parseDur(m.duration):null}).select().single();
   if(error)throw error;
   m.rid=data.id;
-  if(path){const u=pub(path);if(m.type==='voice')m.audioData=u;else if(m.type==='image')m.imageUrl=u;else if(m.type==='sticker')m.stickerImage=u;else m.mediaUrl=u;}
+  if(path)m.mediaPath=path;
  }
  async function pushPending(){
   if(!me)return;
@@ -8128,6 +8139,7 @@
   wipeLocal();location.reload();
  },true);
 
+ window.kaApi={sb,me:()=>me,toast,hide};
  // Автовход по сохранённой сессии
  sb.auth.getSession().then(async({data})=>{
   if(data&&data.session){
@@ -8138,6 +8150,210 @@
  });
 })();
 
+</script>
+<style id="ka-v15-media">
+#searchRow{display:none!important}
+.message-bubble.circle-bubble{background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;padding:0!important;position:relative;width:210px;max-width:68vw}
+.message-wrapper .circle-bubble,.message-wrapper .media-bubble{border-radius:0!important}
+.message-bubble.media-bubble{background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;padding:0!important;position:relative}
+.media-bubble .msg-image,.media-bubble .ka-vthumb{display:block;border:1.5px solid rgba(255,255,255,.9)!important;border-radius:16px!important;max-width:min(260px,70vw);height:auto;box-sizing:border-box}
+.media-bubble .msg-meta{float:none!important;position:absolute;right:8px;bottom:8px;margin:0!important;background:rgba(0,0,0,.5);color:#fff!important;border-radius:10px;padding:2px 8px}
+.ka-circle{border:1.5px solid rgba(255,255,255,.9)!important;box-sizing:border-box}
+.ka-circle{position:relative;width:210px;height:210px;max-width:68vw;max-height:68vw;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 35% 30%,#4a5675,#1c2233);cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.3);-webkit-tap-highlight-color:transparent}
+.ka-circle video,.ka-vthumb video{width:100%;height:100%;object-fit:cover;pointer-events:none;display:block}
+.ka-vthumb{position:relative;width:min(260px,64vw);aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:#1c2233;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ka-playbadge{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(0,0,0,.45);pointer-events:none}
+.ka-playbadge::after{content:"";position:absolute;left:21px;top:16px;border-style:solid;border-width:11px 0 11px 18px;border-color:transparent transparent transparent #fff}
+.ka-failed .ka-playbadge{display:none}
+.ka-failed::after{content:"Не загрузилось";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;opacity:.8}
+.circle-bubble .msg-meta{float:none!important;position:absolute;right:10px;bottom:8px;margin:0!important;background:rgba(0,0,0,.5);color:#fff!important;border-radius:10px;padding:2px 8px}
+.msg-image{cursor:pointer}
+#kaViewer{position:fixed;inset:0;z-index:45000;background:rgba(0,0,0,.94);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .25s}
+#kaViewer.on{opacity:1}
+#kaViewer .kv-bar{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 12px;z-index:2}
+#kaViewer .kv-btn{width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .15s}
+#kaViewer .kv-btn:active{transform:scale(1.1)}
+#kaViewer .kv-btn svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#kaViewer img,#kaViewer video.kv-full{max-width:100%;max-height:100%;object-fit:contain}
+#kaViewer .kv-circle{position:relative;width:min(86vw,62vh,460px);aspect-ratio:1;border-radius:50%;overflow:hidden;transform:scale(.4);transition:transform .35s cubic-bezier(.2,1.2,.3,1);background:#111;border:2px solid rgba(255,255,255,.9);box-sizing:border-box}
+#kaViewer.on .kv-circle{transform:none}
+#kaViewer .kv-circle video{width:100%;height:100%;object-fit:cover}
+#kaViewer .kv-load{color:#fff;opacity:.8}
+.ka-del-ov{position:fixed;inset:0;z-index:46000;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px;opacity:0;transition:opacity .2s}
+.ka-del-ov.on{opacity:1}
+.ka-del-card{width:100%;max-width:340px;border-radius:26px;padding:22px 20px 18px;background:rgba(28,36,58,.96);color:#fff;border:1px solid rgba(255,255,255,.2);box-shadow:0 20px 50px rgba(0,0,0,.5);transform:scale(.92);transition:transform .25s cubic-bezier(.2,1.2,.3,1)}
+.ka-del-ov.on .ka-del-card{transform:none}
+.ka-del-card h3{margin:0 0 16px;font-size:19px;text-align:center}
+.ka-del-chk{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;margin:0 0 18px 4px}
+.ka-del-chk input{display:none}
+.ka-del-box{width:24px;height:24px;border-radius:8px;border:2px solid rgba(255,255,255,.6);display:flex;align-items:center;justify-content:center;transition:background .25s,border-color .25s,transform .2s;flex-shrink:0}
+.ka-del-box svg{width:15px;height:15px;stroke:#fff;fill:none;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .3s}
+.ka-del-chk input:checked+.ka-del-box{background:#2f7cf0;border-color:#59b8ff}
+.ka-del-chk input:checked+.ka-del-box svg{stroke-dashoffset:0}
+.ka-del-row{display:flex;gap:10px}
+.ka-del-row button{flex:1;height:48px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#fff;font-size:16px;font-weight:600;cursor:pointer;transition:transform .18s,box-shadow .18s}
+.ka-del-row button:active{transform:scale(1.07);box-shadow:0 0 22px rgba(89,184,255,.8)}
+.ka-del-row .danger{background:linear-gradient(135deg,#ff6b78,#e0384a);border-color:rgba(255,255,255,.4)}
+.ka-del-row .danger:active{box-shadow:0 0 22px rgba(255,90,100,.9)}
+.voice-wave{gap:3px!important;height:28px!important}
+.wave-bar{flex:0 0 3px!important;width:3px;min-height:4px;border-radius:3px!important}
+.voice-msg{min-width:230px!important}
+</style>
+<script id="ka-v15-media-js">
+(function(){
+ const box=document.getElementById('messagesContainer');if(!box)return;
+ const MIME={webm:'video/webm',mp4:'video/mp4',mov:'video/quicktime',ogg:'audio/ogg',m4a:'audio/mp4',mp3:'audio/mpeg',jpg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif'};
+ const cache=new Map(),shown=new Set();
+ const toast=t=>{if(window.kaApi&&window.kaApi.toast)window.kaApi.toast(t);};
+ function fail(e){const m='Не удалось загрузить файл: '+(e&&e.message||e);if(!shown.has(m)){shown.add(m);toast(m);}console.error(e);}
+ // Файл загружаем целиком и играем из памяти — надёжнее, чем прямая ссылка
+ function blobUrl(url,kind){
+  if(!url||/^(data|blob):/.test(url))return Promise.resolve(url);
+  if(cache.has(url))return cache.get(url);
+  const p=(async()=>{
+   const r=await fetch(url);
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   const buf=await r.arrayBuffer();
+   let t=(r.headers.get('content-type')||'').split(';')[0];
+   const ext=(url.split('?')[0].split('.').pop()||'').toLowerCase();
+   if(!/^(audio|video|image)\//.test(t))t=MIME[ext]||'application/octet-stream';
+   if(kind==='voice'&&t==='video/webm')t='audio/webm';
+   return URL.createObjectURL(new Blob([buf],{type:t}));
+  })();
+  cache.set(url,p);p.catch(()=>cache.delete(url));
+  return p;
+ }
+ window.kaImgFallback=function(img){
+  if(img.dataset.fb)return;img.dataset.fb='1';
+  blobUrl(img.getAttribute('src'),'image').then(u=>{img.src=u;}).catch(fail);
+ };
+ // Превью видео и кружков
+ function decorate(){
+  box.querySelectorAll('[data-kamedia=circle]:not([data-done]),[data-kamedia=video]:not([data-done])').forEach(el=>{
+   el.dataset.done='1';
+   const src=el.dataset.src,v=el.querySelector('video');
+   if(!src){el.classList.add('ka-failed');return}
+   blobUrl(src,'video').then(u=>{
+    el.dataset.blob=u;v.src=u;
+    v.addEventListener('loadedmetadata',()=>{try{v.currentTime=0.05}catch(_){}} ,{once:true});
+   }).catch(e=>{el.classList.add('ka-failed');fail(e);});
+  });
+ }
+ let q=false;
+ new MutationObserver(()=>{if(q)return;q=true;requestAnimationFrame(()=>{q=false;decorate();});}).observe(box,{childList:true});
+ // Просмотр фото, видео и кружков
+ const ICO={close:'<svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>',dl:'<svg viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M5 20h14"/></svg>'};
+ function openViewer(kind,srcFn){
+  const ov=document.createElement('div');ov.id='kaViewer';
+  ov.innerHTML='<div class="kv-bar"><button class="kv-btn kv-x" aria-label="Закрыть">'+ICO.close+'</button>'+'<button class="kv-btn kv-dl" aria-label="Скачать">'+ICO.dl+'</button>'+'</div><div class="kv-load">Загрузка…</div>';
+  document.body.appendChild(ov);requestAnimationFrame(()=>ov.classList.add('on'));
+  let url=null,vid=null;
+  const close=()=>{if(vid){try{vid.pause()}catch(_){}}ov.classList.remove('on');setTimeout(()=>ov.remove(),250);document.removeEventListener('keydown',esc);};
+  const esc=e=>{if(e.key==='Escape')close();};document.addEventListener('keydown',esc);
+  ov.querySelector('.kv-x').addEventListener('click',close);
+  ov.addEventListener('click',e=>{if(e.target===ov)close();});
+  Promise.resolve(srcFn()).then(u=>{
+   url=u;const ld=ov.querySelector('.kv-load');if(ld)ld.remove();
+   if(kind==='image'){const im=document.createElement('img');im.src=u;ov.appendChild(im);}
+   else if(kind==='video'){vid=document.createElement('video');vid.className='kv-full';vid.src=u;vid.controls=true;vid.autoplay=true;vid.playsInline=true;ov.appendChild(vid);vid.play().catch(()=>{});}
+   else{
+    const c=document.createElement('div');c.className='kv-circle';
+    vid=document.createElement('video');vid.src=u;vid.autoplay=true;vid.playsInline=true;c.appendChild(vid);ov.appendChild(c);
+    c.addEventListener('click',e=>{e.stopPropagation();if(vid.paused||vid.ended){if(vid.ended)vid.currentTime=0;vid.play().catch(()=>{});}else vid.pause();});
+    vid.play().catch(()=>{});
+   }
+  }).catch(e=>{const ld=ov.querySelector('.kv-load');if(ld)ld.textContent='Не удалось загрузить';fail(e);});
+  const dl=ov.querySelector('.kv-dl');
+  if(dl)dl.addEventListener('click',()=>{
+   if(!url)return;
+   fetch(url).then(r=>r.blob()).then(b=>{
+    const ext=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/webm':'webm','video/mp4':'mp4','video/quicktime':'mov'})[b.type]||(kind==='image'?'jpg':'mp4');
+    const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='kagramm_'+Date.now()+'.'+ext;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+   }).catch(fail);
+  });
+ }
+ box.addEventListener('click',e=>{
+  const cm=document.getElementById('contextMenu');if(cm&&cm.classList.contains('open'))return;
+  const el=e.target.closest('[data-kamedia]');if(!el)return;
+  e.preventDefault();
+  const kind=el.dataset.kamedia;
+  if(kind==='image')openViewer('image',()=>{const s=el.getAttribute('src');return /^https?:/.test(s)?blobUrl(s,'image'):s;});
+  else openViewer(kind,()=>el.dataset.blob||blobUrl(el.dataset.src,'video'));
+ });
+ // Голосовые: сначала загружаем файл, потом проигрываем
+ const origVoice=window.toggleVoicePlay;
+ if(origVoice)window.toggleVoicePlay=async function(btn,id){
+  const chat=state.chats.find(c=>c.id===state.activeChatId),msg=chat&&chat.messages.find(m=>m.id===id);
+  if(msg&&msg.audioData&&/^https?:/.test(msg.audioData)&&btn.dataset.playing!=='true'){
+   btn.style.opacity='.55';
+   try{msg.audioData=await blobUrl(msg.audioData,'voice');}catch(e){btn.style.opacity='';fail(e);return;}
+   btn.style.opacity='';
+  }
+  return origVoice.call(this,btn,id);
+ };
+ // Удаление сообщения
+ function dissolve(el){
+  return new Promise(res=>{
+   if(!el){res();return}
+   const r=el.getBoundingClientRect(),cs=getComputedStyle(el);
+   const color=(cs.backgroundColor&&cs.backgroundColor!=='rgba(0, 0, 0, 0)')?cs.backgroundColor:'rgba(120,170,255,.9)';
+   const layer=document.createElement('div');layer.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:50000;overflow:hidden';
+   document.body.appendChild(layer);
+   const n=Math.min(150,Math.max(50,Math.round(r.width*r.height/150)));
+   for(let i=0;i<n;i++){
+    const p=document.createElement('i'),s=2+Math.random()*4,x=Math.random()*r.width;
+    p.style.cssText='position:absolute;left:'+(r.left+x)+'px;top:'+(r.top+Math.random()*r.height)+'px;width:'+s+'px;height:'+s+'px;border-radius:50%;background:'+color;
+    layer.appendChild(p);
+    p.animate([{transform:'translate(0,0) scale(1)',opacity:.95},{transform:'translate('+(30+Math.random()*100)+'px,'+((Math.random()-.75)*90)+'px) scale(.2) rotate('+(Math.random()*180)+'deg)',opacity:0}],{duration:1100+Math.random()*500,delay:x/r.width*550,easing:'cubic-bezier(.2,.6,.3,1)',fill:'forwards'});
+   }
+   el.animate([{opacity:1,filter:'blur(0)',transform:'none'},{opacity:0,filter:'blur(5px)',transform:'translateX(10px) scale(.97)'}],{duration:1400,easing:'ease-in',fill:'forwards'});
+   setTimeout(()=>{layer.remove();res();},2000);
+  });
+ }
+ function removeLocal(chat,id){
+  chat.messages=chat.messages.filter(m=>m.id!==id);
+  if(chat.pinnedMsgId===id)chat.pinnedMsgId=null;
+  saveState();
+  try{renderPinnedBar(chat);}catch(_){}
+  renderMessages();
+  renderChatList((document.getElementById('chatSearch')||{}).value||'');
+ }
+ function openDelete(id){
+  const chat=state.chats.find(c=>c.id===state.activeChatId);if(!chat)return;
+  const msg=chat.messages.find(m=>m.id===id);if(!msg)return;
+  const ov=document.createElement('div');ov.className='ka-del-ov';
+  const name=(chat.name||'собеседника').replace(/[<>&]/g,'');
+  ov.innerHTML='<div class="ka-del-card"><h3>Удалить сообщение?</h3><label class="ka-del-chk"><input type="checkbox" id="kaDelBoth"><span class="ka-del-box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Также удалить у '+name+'</label><div class="ka-del-row"><button type="button" class="ka-del-cancel">Отмена</button><button type="button" class="danger ka-del-ok">Удалить</button></div></div>';
+  document.body.appendChild(ov);requestAnimationFrame(()=>ov.classList.add('on'));
+  const close=()=>{ov.classList.remove('on');setTimeout(()=>ov.remove(),220);};
+  ov.addEventListener('click',e=>{if(e.target===ov)close();});
+  ov.querySelector('.ka-del-cancel').addEventListener('click',close);
+  ov.querySelector('.ka-del-ok').addEventListener('click',async()=>{
+   const both=ov.querySelector('#kaDelBoth').checked;close();
+   const api=window.kaApi;
+   if(msg.rid&&api){
+    if(both){
+     const r=await api.sb.from('messages').delete().eq('id',msg.rid).select();
+     if(r.error||!r.data||!r.data.length){toast('Не удалось удалить у собеседника'+(r.error?': '+r.error.message:' (запустите supabase_step3.sql)'));return;}
+     if(msg.mediaPath&&api.me()&&msg.mediaPath.indexOf(api.me().id+'/')===0)api.sb.storage.from('media').remove([msg.mediaPath]).catch(()=>{});
+    }else api.hide(msg.rid);
+   }
+   if(both){
+    const w=box.querySelector('.message-wrapper[data-msg-id="'+(window.CSS&&CSS.escape?CSS.escape(id):id)+'"]');
+    await dissolve(w&&(w.querySelector('.message-bubble')||w));
+   }
+   removeLocal(chat,id);
+  });
+ }
+ document.addEventListener('click',e=>{
+  if(!(e.target.closest&&e.target.closest('#ctxDelete')))return;
+  e.stopImmediatePropagation();e.preventDefault();
+  const id=state.contextMsgId;try{closeContextMenu();}catch(_){}
+  openDelete(id);
+ },true);
+ decorate();
+})();
 </script>
 </body>
 </html>
